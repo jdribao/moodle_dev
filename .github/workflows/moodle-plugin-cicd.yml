@@ -1,0 +1,92 @@
+name: Moodle plugin CI/CD
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  check-and-test:
+    name: Check and test plugin
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.1'
+          extensions: mbstring, xml, curl, zip
+          coverage: none
+
+      - name: PHP syntax check
+        run: |
+          chmod +x scripts/check_syntax.sh
+          ./scripts/check_syntax.sh local/myplugin
+
+      - name: Moodle plugin structure check
+        run: |
+          chmod +x scripts/check_plugin_structure.sh
+          ./scripts/check_plugin_structure.sh local/myplugin
+
+      - name: Install Composer dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Run PHPUnit tests
+        run: vendor/bin/phpunit --configuration phpunit.xml --testdox
+
+  deploy:
+    name: Deploy to server
+    runs-on: ubuntu-latest
+    needs: check-and-test
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up SSH
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "${{ secrets.SERVER_HOST }}" >> ~/.ssh/known_hosts
+
+      - name: Sync plugin files to server
+        run: |
+          rsync -avz --delete \
+            -e "ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no" \
+            local/myplugin/ \
+            "${{ secrets.SERVER_USER }}@${{ secrets.SERVER_HOST }}:${{ secrets.MOODLE_PLUGIN_PATH }}/"
+
+      - name: Run Moodle upgrade
+        run: |
+          ssh -i ~/.ssh/deploy_key \
+              -o StrictHostKeyChecking=no \
+              "${{ secrets.SERVER_USER }}@${{ secrets.SERVER_HOST }}" \
+              "cd /var/www/moodle && sudo -u www-data php admin/cli/upgrade.php --non-interactive"
+
+      - name: Purge Moodle cache
+        run: |
+          ssh -i ~/.ssh/deploy_key \
+              -o StrictHostKeyChecking=no \
+              "${{ secrets.SERVER_USER }}@${{ secrets.SERVER_HOST }}" \
+              "cd /var/www/moodle && sudo -u www-data php admin/cli/purge_caches.php"
+
+      - name: Fix file permissions
+        run: |
+          ssh -i ~/.ssh/deploy_key \
+              -o StrictHostKeyChecking=no \
+              "${{ secrets.SERVER_USER }}@${{ secrets.SERVER_HOST }}" \
+              "sudo chown -R www-data:www-data ${{ secrets.MOODLE_PLUGIN_PATH }}"
+
+      - name: Verify deployment
+        run: |
+          ssh -i ~/.ssh/deploy_key \
+              -o StrictHostKeyChecking=no \
+              "${{ secrets.SERVER_USER }}@${{ secrets.SERVER_HOST }}" \
+              "ls -la ${{ secrets.MOODLE_PLUGIN_PATH }}"
+          echo "Deployment complete."

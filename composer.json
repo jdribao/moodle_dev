@@ -1,0 +1,15 @@
+{
+    "name": "ilc/moodle-local-myplugin",
+    "description": "ILC Moodle local plugin with CI/CD",
+    "require": {
+        "php": ">=8.0"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^10.0"
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "local_myplugin\\tests\\": "local/myplugin/tests/"
+        }
+    }
+}
